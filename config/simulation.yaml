@@ -1,0 +1,9 @@
+# Chathumini owns this file. The current generator is only a healthy wiring fixture.
+schema_version: '1.0'
+robots: 3
+joints_per_robot: 3
+fixture_only: true
+main_samples: 60
+main_sample_period_s: 1.0
+vibration_samples: 256
+vibration_sample_rate_hz: 128.0

@@ -1,0 +1,8 @@
+# Dilukshi owns evaluation. Seeds must remain disjoint from development seeds.
+schema_version: '1.0'
+development_seeds: [42, 43, 44, 45, 46, 47]
+held_out_seed_start: 1000
+cases_per_scenario: 10
+human_review_subset_size: 12
+allow_fixture_runs: false
+allow_stub_performance_claims: false

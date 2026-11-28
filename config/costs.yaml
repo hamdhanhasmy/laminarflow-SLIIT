@@ -1,0 +1,6 @@
+# Dilukshi owns this file. Implement numerical costs before populating the table.
+schema_version: '1.0'
+currency: simulation_units
+implemented: false
+action_costs: {}
+risk_band_probability_assumptions: {}

@@ -1,0 +1,7 @@
+# Pubudini owns this file. These are simulation policy assumptions, not industrial limits.
+schema_version: '1.0'
+monitoring_blocked_risk_bands: [high, unknown]
+require_evidence: true
+require_risk: true
+require_action_comparison: true
+physical_actions_enabled: false

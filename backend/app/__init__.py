@@ -1,0 +1,1 @@
+"""JointGuard AI application."""
