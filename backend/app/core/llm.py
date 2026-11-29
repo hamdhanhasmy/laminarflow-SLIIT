@@ -11,6 +11,16 @@ from app.core.errors import AppError, ModuleNotImplemented
 T = TypeVar("T", bound=BaseModel)
 
 
+class InvalidModelOutput(AppError):
+    """An unusable reply that was still billed; carries its usage so budgets count it."""
+
+    def __init__(self, usage: Usage):
+        super().__init__(
+            "invalid_model_output", "Model returned an invalid structured response.", 502
+        )
+        self.usage = usage
+
+
 class ModelAdapter:
     def __init__(self, settings: Settings, fixtures: dict[str, dict] | None = None):
         self.settings = settings
@@ -49,11 +59,11 @@ class ModelAdapter:
         raw = await model.bind_tools([output_model], tool_choice=name).ainvoke(
             [("system", instructions), ("human", input_json)]
         )
+        # Measure usage first: an unusable reply is still billed and must be counted.
+        usage = self._usage(raw.usage_metadata or {})
         calls = raw.tool_calls
         if len(calls) != 1 or calls[0]["name"] != name:
-            raise AppError(
-                "invalid_model_output", "Model returned an invalid structured response.", 502
-            )
+            raise InvalidModelOutput(usage)
         # Providers often send null for an optional field; treat it as not provided.
         fields = output_model.model_fields
         args = {
@@ -64,10 +74,10 @@ class ModelAdapter:
         try:
             parsed = output_model.model_validate(args)
         except ValidationError as error:
-            raise AppError(
-                "invalid_model_output", "Model returned an invalid structured response.", 502
-            ) from error
-        metadata = raw.usage_metadata or {}
+            raise InvalidModelOutput(usage) from error
+        return parsed, usage
+
+    def _usage(self, metadata: dict) -> Usage:
         usage = Usage(
             model=self.settings.llm_model,
             input_tokens=metadata.get("input_tokens"),
@@ -81,4 +91,4 @@ class ModelAdapter:
             usage.estimated_cost = (
                 usage.input_tokens * prices[0] + usage.output_tokens * prices[1]
             ) / 1_000_000
-        return parsed, usage
+        return usage
