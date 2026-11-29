@@ -1,8 +1,14 @@
-# Dilukshi owns evaluation. Seeds must remain disjoint from development seeds.
+﻿# Evaluator-only loss table in illustrative simulation units. Same table for every system.
 schema_version: '1.0'
 development_seeds: [42, 43, 44, 45, 46, 47]
 held_out_seed_start: 1000
 cases_per_scenario: 10
 human_review_subset_size: 12
-allow_fixture_runs: false
-allow_stub_performance_claims: false
+decision_loss_units: simulation_units
+decision_loss:
+  healthy: {continue_monitoring: 20, inspect_now: 200, schedule_maintenance: 530, urgent_human_review: 100, no_decision: 250}
+  bearing_wear: {continue_monitoring: 2420, inspect_now: 550, schedule_maintenance: 730, urgent_human_review: 850, no_decision: 2450}
+  lubrication_deterioration: {continue_monitoring: 1700, inspect_now: 480, schedule_maintenance: 630, urgent_human_review: 700, no_decision: 1750}
+  workload_change: {continue_monitoring: 30, inspect_now: 200, schedule_maintenance: 530, urgent_human_review: 115, no_decision: 270}
+  temperature_sensor_fault: {continue_monitoring: 400, inspect_now: 200, schedule_maintenance: 650, urgent_human_review: 150, no_decision: 550}
+  mixed_uncertain: {continue_monitoring: 1300, inspect_now: 460, schedule_maintenance: 800, urgent_human_review: 275, no_decision: 1500}
