@@ -89,7 +89,7 @@ describe('event polling', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
     await screen.findByText('Finished')
     expect(vi.mocked(api.events).mock.calls.map(call => call[1])).toEqual([0, 2])
-    const timeline = screen.getByRole('heading', { name: 'Agent activity' }).closest('section')!
+    const timeline = screen.getByRole('heading', { name: 'Agent conversation' }).closest('section')!
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(3)
   })
 })

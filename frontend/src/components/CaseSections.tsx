@@ -1,28 +1,18 @@
-import type { Case, Event, Schema } from '../api/client'
+import type { CSSProperties } from 'react'
+import type { Case, Schema } from '../api/client'
 import { label, num, qualityStatus, riskStatus, shortId } from '../lib/format'
+import { ruleRows, type RuleState } from '../lib/policy'
+import { RefText } from './Live'
 import { SERIES } from './SensorCharts'
 import { Badge } from './States'
 
 type Evidence = Schema['Evidence']
 
-export function Timeline({ events, running }: { events: Event[]; running: boolean }) {
-  return <section className="panel"><h3>Agent activity</h3>
-    {!events.length && <p className="muted">{running ? 'Waiting for the first workflow event…' : 'No events were recorded.'}</p>}
-    <ol className="timeline">{events.map(item => <li key={item.seq} className={`event-${item.event_type}`}>
-      <div className="event-head"><span className="event-role">{item.agent}</span><span className="event-type">{label(item.event_type)}</span>
-        <time>{item.timestamp ? new Date(item.timestamp).toLocaleTimeString() : ''}</time></div>
-      <p>{item.summary}</p>
-      {!!item.evidence_ids?.length && <EvidenceLinks ids={item.evidence_ids} />}
-    </li>)}</ol>
-    {running && <p role="status" className="muted loading">Investigation running · checking for new events…</p>}
-  </section>
-}
-
-function EvidenceLinks({ ids, evidence, tone }: { ids: string[]; evidence?: Map<string, Evidence>; tone?: 'support' | 'contra' }) {
+function EvidenceLinks({ ids, evidence, tone, refs }: { ids: string[]; evidence?: Map<string, Evidence>; tone?: 'support' | 'contra'; refs?: Map<string, string> }) {
   return <span className="chips">{ids.map(id => {
     const item = evidence?.get(id)
     return <a key={id} className={`chip ${tone ?? ''}`} href={`#evidence-${id}`}>
-      {item ? `${label(item.tool_name)} · ${item.quality}` : `evidence ${shortId(id)}`}
+      {item ? `${label(item.tool_name)} · ${item.quality}` : refs?.get(id) ?? `evidence ${shortId(id)}`}
     </a>
   })}</span>
 }
@@ -56,11 +46,11 @@ function MetricValue({ value }: { value: unknown }) {
   return <code>{JSON.stringify(value)}</code>
 }
 
-export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
+export function EvidenceList({ evidence, refs }: { evidence: Evidence[]; refs?: Map<string, string> }) {
   return <section className="panel"><h3>Evidence ({evidence.length})</h3>
     {!evidence.length && <p className="muted">No tool evidence has been collected.</p>}
     <div className="evidence-grid">{evidence.map(item => <article key={item.id} id={`evidence-${item.id}`} className="evidence-card">
-      <div className="evidence-head"><strong>{label(item.tool_name)}</strong>
+      <div className="evidence-head"><strong>{refs?.get(item.id ?? '') && <span className="ref">{refs.get(item.id ?? '')}</span>}{label(item.tool_name)}</strong>
         <Badge status={qualityStatus[item.quality]}>{label(item.quality)}</Badge></div>
       <p>{item.summary}</p>
       {!!Object.keys(item.metrics ?? {}).length && <dl className="metrics">{Object.entries(item.metrics ?? {}).map(([key, value]) =>
@@ -116,28 +106,47 @@ export function CostComparison({ costs, proposed }: { costs: Schema['ActionCost'
   </section>
 }
 
-function RecommendationView({ item }: { item: Schema['Recommendation'] }) {
+function RecommendationView({ item, refs }: { item: Schema['Recommendation']; refs: Map<string, string> }) {
   return <>
     <p className="recommendation">{label(item.action)}</p>
     <p className="muted">Diagnosis: <strong>{label(item.diagnosis)}</strong></p>
-    <p>{item.rationale}</p>
-    {!!item.evidence_ids?.length && <p className="small">Cites: <EvidenceLinks ids={item.evidence_ids} /></p>}
+    <p><RefText text={item.rationale} refs={refs} /></p>
+    {!!item.evidence_ids?.length && <p className="small">Cites: <EvidenceLinks ids={item.evidence_ids} refs={refs} /></p>}
     {!!item.alternatives_considered?.length && <p className="muted small">Alternatives weighed: {item.alternatives_considered.map(label).join(', ')}</p>}
     {!!item.uncertainty_notes?.length && <><p className="side-label">Uncertainty</p><ul>{item.uncertainty_notes.map(note => <li key={note}>{note}</li>)}</ul></>}
   </>
 }
 
-export function DecisionPanel({ current }: { current: Case }) {
+const GATE_ICON: Record<RuleState, string> = { passed: '✓', blocked: '✕', skipped: '–' }
+const GATE_TEXT: Record<RuleState, string> = { passed: 'Passed', blocked: 'Blocked', skipped: 'Not applicable' }
+
+function SafetyGate({ proposal, safety }: { proposal: Schema['Recommendation'] | null | undefined; safety: Schema['SafetyDecision'] }) {
+  const verdict = <Badge status={safety.allowed ? 'good' : 'warning'}>{safety.allowed ? 'Proposal permitted' : 'Human review required'}</Badge>
+  if (!proposal) return <>{verdict}<ul>{safety.reasons.map((reason, i) => <li key={reason}>{reason} <code className="rule">{safety.applied_rule_ids[i]}</code></li>)}</ul></>
+  const groups = ruleRows(proposal, safety)
+  const rows = groups.flatMap(group => group.rows)
+  const count = (state: RuleState) => rows.filter(row => row.state === state).length
+  let index = 0
+  return <>{verdict}
+    <p className="gate-summary">{count('passed')} passed · {count('blocked')} blocked · {count('skipped')} not applicable</p>
+    {groups.map(group => <div key={group.name} className="gate-group"><p className="side-label">{group.name}</p>
+      <ul className="gate-list">{group.rows.map(row => <li key={row.id} className={`gate-row gate-${row.state}`} style={{ '--i': index++ } as CSSProperties}>
+        <span className="gate-icon" role="img" aria-label={GATE_TEXT[row.state]}>{GATE_ICON[row.state]}</span>
+        <span>{row.text}{row.state === 'blocked' && <><br /><small>{row.detail}</small> <code className="rule">{row.id}</code></>}
+          {row.state === 'skipped' && <><br /><small className="muted">{row.detail}</small></>}</span>
+      </li>)}</ul></div>)}
+    {!!safety.blocked_actions.length && <p className="muted small">Blocked: {safety.blocked_actions.map(label).join(', ')}</p>}
+  </>
+}
+
+export function DecisionPanel({ current, refs }: { current: Case; refs: Map<string, string> }) {
   const { proposal, safety, recommendation } = current
   return <section className="panel"><h3>Decision and safety policy</h3>
+    <p className="muted small">The AI proposes; fixed rules outside every model decide whether the proposal stands.</p>
     <div className="decision-grid">
-      <div><p className="step-label">1 · Agent proposal</p>{proposal ? <RecommendationView item={proposal} /> : <p className="muted">No proposal was produced.</p>}</div>
-      <div><p className="step-label">2 · Policy outcome</p>{safety ? <>
-        <Badge status={safety.allowed ? 'good' : 'warning'}>{safety.allowed ? 'Proposal permitted' : 'Human review required'}</Badge>
-        {!!safety.reasons.length && <ul>{safety.reasons.map((reason, i) => <li key={reason}>{reason} <code className="rule">{safety.applied_rule_ids[i]}</code></li>)}</ul>}
-        {!!safety.blocked_actions.length && <p className="muted small">Blocked: {safety.blocked_actions.map(label).join(', ')}</p>}
-      </> : <p className="muted">The policy has not run yet.</p>}</div>
-      <div className="final"><p className="step-label">3 · Final recommendation</p>{recommendation ? <RecommendationView item={recommendation} /> : <p className="muted">Pending.</p>}</div>
+      <div><p className="step-label">1 · Agent proposal</p>{proposal ? <RecommendationView item={proposal} refs={refs} /> : <p className="muted">No proposal was produced.</p>}</div>
+      <div><p className="step-label">2 · Safety gate</p>{safety ? <SafetyGate proposal={proposal} safety={safety} /> : <p className="muted">The policy has not run yet.</p>}</div>
+      <div className={`final${recommendation ? ` final-${recommendation.action === 'urgent_human_review' ? 'review' : 'ok'}` : ''}`}><p className="step-label">3 · Final recommendation</p>{recommendation ? <RecommendationView item={recommendation} refs={refs} /> : <p className="muted">Pending.</p>}</div>
     </div>
   </section>
 }

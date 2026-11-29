@@ -78,6 +78,21 @@ investigator's uncalibrated ranking scores, not probabilities.
   evidence cards with metrics and quality, risk band with horizon and bounds, a cost table
   with stacked breakdown, proposal → policy → final recommendation, usage (unmeasured
   tokens shown as "not measured", never zero), and the review form and history.
+- Live investigation view, derived only from recorded workflow events:
+  - **Agent pipeline**: each role (and the numerical tools and safety gate) shows waiting,
+    working, done, or stopped; the follow-up loop lights up when the investigator returns
+    to the planner. Elapsed time and model/tool calls count live; tokens and cost appear
+    when the run finishes, because usage is saved with the case record.
+  - **Agent conversation**: each role's real output (selection, plan, assessment,
+    interpretations, proposal), tool calls with their evidence handle (E1, E2, ... in
+    collection order, as the agents cite them), handoffs, normalization notes, and failures.
+    Text that arrives during a run is revealed as it lands; nothing is delayed or invented.
+  - **Evidence so far** replaces the record panels while the run is in progress, since the
+    full record (hypotheses, risk, costs) is stored only when the run ends.
+  - **Safety gate checklist**: every policy rule with passed, blocked, or not applicable.
+    Blocked rules come only from the backend's `applied_rule_ids`; the plain-language
+    catalog in `src/lib/policy.ts` mirrors `policy.py` and must be updated with it.
+    Unknown rule IDs are still shown as blocked.
 - Evaluation: the saved `BenchmarkSummary` compared per system, with an explicit
   "not a performance claim" badge unless the run is live and held-out. Empty and error
   states are distinct.
