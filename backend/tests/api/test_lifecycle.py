@@ -16,7 +16,9 @@ def test_foundation_lifecycle_and_review_survive_restart(client, settings, run_i
     assert record["recommendation"]["action"] == "urgent_human_review"
     assert record["proposal"] is None
     assert record["usage"]["input_tokens"] is None
-    assert any("Chathumini" in error for error in record["errors"])
+    # Without explicit stub fixtures the first role cannot run, so review is required.
+    assert record["errors"]
+    assert record["safety"]["applied_rule_ids"] == ["missing_proposal"]
     response = client.post(
         f"/api/v1/cases/{case_id}/reviews",
         json={
