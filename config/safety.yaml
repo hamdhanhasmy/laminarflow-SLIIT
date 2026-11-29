@@ -1,7 +1,32 @@
 # Pubudini owns this file. These are simulation policy assumptions, not industrial limits.
+# Every threshold applies to simulated JointGuard data only. No rule authorizes a physical
+# command; the policy only decides whether a proposal may be shown as the final advice or
+# must be replaced by urgent human review.
 schema_version: '1.0'
+simulation_only: true
+physical_actions_enabled: false
+
+# Forecast risk bands (from forecast_risk) in which continue_monitoring is blocked.
 monitoring_blocked_risk_bands: [high, unknown]
+# Any non-review action is blocked in these bands: an unknown forecast never implies safety.
+actionable_blocked_risk_bands: [unknown]
+# Upper sensitivity bound of simulated stress (0..1) at or above which monitoring is blocked,
+# even if the central band is lower.
+critical_upper_bound: 0.8
+
 require_evidence: true
 require_risk: true
 require_action_comparison: true
-physical_actions_enabled: false
+# The proposed action must appear as feasible in the numerical cost comparison.
+require_feasible_action: true
+# At least one cited record must have quality "good".
+require_good_cited_evidence: true
+# Maximum share of cited records with suspect/missing quality.
+max_poor_cited_fraction: 0.5
+# Good-quality records that contradict the proposed diagnosis before review is required.
+max_good_contradictions: 0
+
+# Uncalibrated ranking scores from the investigator; they are not probabilities.
+require_hypotheses: true
+min_lead_confidence: 0.4
+min_confidence_margin: 0.1

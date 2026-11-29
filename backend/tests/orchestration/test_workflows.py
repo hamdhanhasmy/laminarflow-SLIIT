@@ -81,7 +81,16 @@ def tools(monkeypatch):
                     total_expected_cost=6,
                     assumptions=["Synthetic fixture"],
                     feasible=True,
-                )
+                ),
+                ActionCost(
+                    action="continue_monitoring",
+                    direct_cost=1,
+                    downtime_cost=0,
+                    expected_failure_loss=4,
+                    total_expected_cost=5,
+                    assumptions=["Synthetic fixture"],
+                    feasible=True,
+                ),
             ]
         return ToolResult(evidence=evidence, risk=risk, action_costs=costs)
 
@@ -311,12 +320,21 @@ async def test_single_uses_same_tools_and_external_policy(
             item["id"] for item in data["evidence"] if item["tool_name"] == "torque_analysis"
         )
         return {
+            "hypotheses": [
+                Hypothesis(
+                    cause=cause,
+                    confidence=0.8 if cause == Diagnosis.HEALTHY else 0.1,
+                    supporting_evidence_ids=[evidence_id] if cause == Diagnosis.HEALTHY else [],
+                    explanation="Fixture comparison.",
+                ).model_dump(mode="json")
+                for cause in Diagnosis
+            ],
             "proposal": Recommendation(
                 diagnosis="healthy",
                 action="continue_monitoring",
                 rationale="The fixture torque is near expected.",
                 evidence_ids=[evidence_id],
-            )
+            ),
         }
 
     model = ScriptedModel(
