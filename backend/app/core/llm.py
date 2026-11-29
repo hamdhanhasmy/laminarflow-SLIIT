@@ -2,7 +2,7 @@
 
 from typing import TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
 from app.core.contracts import Usage
@@ -41,15 +41,26 @@ class ModelAdapter:
             base_url=self.settings.llm_base_url or None,
             timeout=self.settings.llm_timeout_seconds,
             max_retries=0,  # Runtime budgets must count every attempt.
+            extra_body=self.settings.llm_extra_body or None,
         )
-        response = await model.with_structured_output(
-            output_model, method="function_calling", include_raw=True
-        ).ainvoke([("system", instructions), ("human", input_json)])
-        if response.get("parsing_error") or response.get("parsed") is None:
+        # Force one named function call. Only widely supported tool-calling fields are
+        # sent (no parallel_tool_calls or strict), so OpenAI-compatible providers accept it.
+        name = output_model.__name__
+        raw = await model.bind_tools([output_model], tool_choice=name).ainvoke(
+            [("system", instructions), ("human", input_json)]
+        )
+        calls = raw.tool_calls
+        if len(calls) != 1 or calls[0]["name"] != name:
             raise AppError(
                 "invalid_model_output", "Model returned an invalid structured response.", 502
             )
-        metadata = response["raw"].usage_metadata or {}
+        try:
+            parsed = output_model.model_validate(calls[0]["args"])
+        except ValidationError as error:
+            raise AppError(
+                "invalid_model_output", "Model returned an invalid structured response.", 502
+            ) from error
+        metadata = raw.usage_metadata or {}
         usage = Usage(
             model=self.settings.llm_model,
             input_tokens=metadata.get("input_tokens"),
@@ -63,4 +74,4 @@ class ModelAdapter:
             usage.estimated_cost = (
                 usage.input_tokens * prices[0] + usage.output_tokens * prices[1]
             ) / 1_000_000
-        return output_model.model_validate(response["parsed"]), usage
+        return parsed, usage
