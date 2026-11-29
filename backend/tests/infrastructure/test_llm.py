@@ -125,3 +125,23 @@ def test_extra_body_is_read_as_json_from_the_environment(monkeypatch):
         monkeypatch.setenv("LLM_EXTRA_BODY", invalid)
         with pytest.raises(ValueError, match="JSON object"):
             Settings(_env_file=None)
+
+
+class Step(BaseModel):
+    action: str
+    tests: list[str] = Field(default_factory=list)
+    note: str | None = None
+
+
+async def test_null_optional_fields_are_treated_as_absent(fake_client):
+    fake_client["reply"] = reply(
+        [{"name": "Step", "args": {"action": "a", "tests": None, "note": None}, "id": "1"}]
+    )
+    parsed, _ = await ModelAdapter(live_settings()).structured("single", "x", "{}", Step)
+    assert parsed == Step(action="a", tests=[], note=None)
+
+
+async def test_null_required_field_is_still_rejected(fake_client):
+    fake_client["reply"] = reply([{"name": "Step", "args": {"action": None}, "id": "1"}])
+    with pytest.raises(AppError):
+        await ModelAdapter(live_settings()).structured("single", "x", "{}", Step)

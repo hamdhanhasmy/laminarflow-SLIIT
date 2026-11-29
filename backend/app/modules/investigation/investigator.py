@@ -8,8 +8,8 @@ from app.modules.investigation.checks import (
     METRIC_GUIDE,
     TOOL_PURPOSES,
     cite_view,
+    normalize_hypotheses,
     require_selection,
-    resolve_citation,
     selected_evidence,
     unused_sensor_tools,
     validate_requests,
@@ -64,37 +64,13 @@ async def run(state: AgentState, runtime: AgentRuntime) -> NodeUpdate:
     if {item.cause for item in result.hypotheses} != set(Diagnosis):
         raise AppError("invalid_hypotheses", "Compare each diagnosis exactly once.", 422)
     known = {item.id: item for item in evidence}
-    cited: set[str] = set()
-    adjustments: list[str] = []
-    hypotheses = []
-    for item in result.hypotheses:
-        resolved = {
-            side: [resolve_citation(ref, evidence) for ref in refs]
-            for side, refs in (
-                ("supporting", item.supporting_evidence_ids),
-                ("contradicting", item.contradicting_evidence_ids),
-            )
-        }
-        if any(None in ids for ids in resolved.values()):
-            raise AppError(
-                "invalid_evidence_reference", "Hypothesis cites unavailable evidence IDs.", 422
-            )
-        supporting = list(dict.fromkeys(resolved["supporting"]))
-        contradicting = list(dict.fromkeys(resolved["contradicting"]))
-        both = set(supporting) & set(contradicting)
-        if both:
-            # Evidence read both ways is ambiguous, so it no longer counts as support.
-            supporting = [eid for eid in supporting if eid not in both]
-            adjustments.append(f"{item.cause.value}: evidence cited on both sides kept as contra.")
-        cited.update(supporting + contradicting)
-        hypotheses.append(
-            item.model_copy(
-                update={
-                    "supporting_evidence_ids": supporting,
-                    "contradicting_evidence_ids": contradicting,
-                }
-            )
-        )
+    # Evidence read both ways is ambiguous, so it no longer counts as support.
+    hypotheses, adjustments = normalize_hypotheses(result.hypotheses, evidence)
+    cited = {
+        eid
+        for item in hypotheses
+        for eid in item.supporting_evidence_ids + item.contradicting_evidence_ids
+    }
 
     ranked = sorted(hypotheses, key=lambda item: item.confidence, reverse=True)
     lead, runner_up = ranked[:2]

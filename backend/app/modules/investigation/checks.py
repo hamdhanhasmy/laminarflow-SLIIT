@@ -2,7 +2,7 @@
 
 from sys import float_info
 
-from app.core.contracts import Evidence, Selection, TestRequest, ToolName
+from app.core.contracts import Evidence, Hypothesis, Selection, TestRequest, ToolName
 from app.core.errors import AppError, BudgetExceeded
 from app.core.state import AgentState
 from app.core.tools import ROLE_TOOLS, SENSOR_TOOLS
@@ -136,3 +136,34 @@ def resolve_citation(citation: str, evidence: list[Evidence]) -> str | None:
         return text
     matches = [item_id for item_id in ids if len(text) >= 6 and item_id.startswith(text)]
     return matches[0] if len(matches) == 1 else None
+
+
+def resolve_ids(citations: list[str], evidence: list[Evidence]) -> list[str]:
+    """Resolve citations to collected IDs; any unresolvable citation is an error."""
+    resolved = [resolve_citation(citation, evidence) for citation in citations]
+    if None in resolved:
+        raise AppError("invalid_evidence_reference", "Output cites unavailable evidence IDs.", 422)
+    return list(dict.fromkeys(item for item in resolved if item is not None))
+
+
+def normalize_hypotheses(
+    hypotheses: list[Hypothesis], evidence: list[Evidence]
+) -> tuple[list[Hypothesis], list[str]]:
+    """Resolve citations; evidence cited on both sides no longer counts as support."""
+    normalized, notes = [], []
+    for item in hypotheses:
+        supporting = resolve_ids(item.supporting_evidence_ids, evidence)
+        contradicting = resolve_ids(item.contradicting_evidence_ids, evidence)
+        both = set(supporting) & set(contradicting)
+        if both:
+            supporting = [eid for eid in supporting if eid not in both]
+            notes.append(f"{item.cause.value}: evidence cited on both sides kept as contra.")
+        normalized.append(
+            item.model_copy(
+                update={
+                    "supporting_evidence_ids": supporting,
+                    "contradicting_evidence_ids": contradicting,
+                }
+            )
+        )
+    return normalized, notes

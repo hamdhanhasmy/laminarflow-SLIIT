@@ -54,8 +54,15 @@ class ModelAdapter:
             raise AppError(
                 "invalid_model_output", "Model returned an invalid structured response.", 502
             )
+        # Providers often send null for an optional field; treat it as not provided.
+        fields = output_model.model_fields
+        args = {
+            key: value
+            for key, value in calls[0]["args"].items()
+            if not (value is None and key in fields and not fields[key].is_required())
+        }
         try:
-            parsed = output_model.model_validate(calls[0]["args"])
+            parsed = output_model.model_validate(args)
         except ValidationError as error:
             raise AppError(
                 "invalid_model_output", "Model returned an invalid structured response.", 502

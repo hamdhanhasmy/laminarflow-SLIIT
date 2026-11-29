@@ -440,16 +440,17 @@ async def test_single_limits_preserve_accepted_evidence(settings, state, tools, 
         max_tool_calls=3 if stop == "tool_budget" else 12,
     )
     next_tool = "thermal_analysis" if stop == "duplicate" else "sensor_quality_check"
-    model = ScriptedModel(
-        settings,
-        [("single", single_initial), ("single", lambda _: {"tests": [request_data(next_tool)]})],
-    )
+    repeat = ("single", lambda _: {"tests": [request_data(next_tool)]})
+    # A repeated check gets one grace turn; a second repeat ends the case.
+    script = [("single", single_initial), repeat] + ([repeat] if stop == "duplicate" else [])
+    model = ScriptedModel(settings, script)
     runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
     result = await run_case(state, runtime)
 
     assert tools == list(INITIAL_TOOLS)
     assert len(result["evidence"]) == 3
-    assert result["usage"].model_requests == (1 if stop == "model_budget" else 2)
+    requests = {"model_budget": 1, "tool_budget": 2, "duplicate": 3}
+    assert result["usage"].model_requests == requests[stop]
     assert result["recommendation"].action == "urgent_human_review"
     expected = "duplicate_test" if stop == "duplicate" else "budget_exhausted"
     assert expected in {event.event_type for event in result["events"]}
@@ -512,3 +513,52 @@ async def test_model_retry_uses_case_budget(settings, state, tools, companion_ro
     assert "private provider diagnostics" not in str(result["errors"])
     assert sum(event.event_type == "request_retry" for event in result["events"]) == cap - 1
     assert any(event.event_type == "budget_exhausted" for event in result["events"])
+
+
+async def test_single_baseline_normalizes_live_model_slips(settings, state, tools):
+    state["system"] = "single"
+
+    def messy_first(data):
+        tests = [request_data(tool) for tool in INITIAL_TOOLS]
+        tests[0]["parameters"] = {"window": "last_30s"}
+        return {
+            "selection": SELECTION,
+            "tests": tests,
+            "proposal": {"diagnosis": "healthy", "action": "continue_monitoring", "rationale": "x"},
+        }
+
+    def repeat_and_extend(data):
+        return {"tests": [request_data("thermal_analysis"), request_data("sensor_quality_check")]}
+
+    def propose(data):
+        ref = next(
+            item["ref"] for item in data["evidence"] if item["tool_name"] == "torque_analysis"
+        )
+        return {
+            "hypotheses": [
+                {
+                    "cause": cause,
+                    "confidence": 0.8 if cause == "healthy" else 0.05,
+                    "supporting_evidence_ids": [ref] if cause == "healthy" else [],
+                    "explanation": "Fixture comparison.",
+                }
+                for cause in Diagnosis
+            ],
+            "proposal": {
+                "diagnosis": "healthy",
+                "action": "urgent_human_review",
+                "rationale": "Fixture proposal citing a short ref.",
+                "evidence_ids": [ref],
+            },
+        }
+
+    model = ScriptedModel(
+        settings, [("single", messy_first), ("single", repeat_and_extend), ("single", propose)]
+    )
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    assert not result["errors"]
+    assert tools == [*INITIAL_TOOLS, "sensor_quality_check"]
+    assert result["proposal"].evidence_ids[0] in {item.id for item in result["evidence"]}
+    assert sum(e.event_type == "step_normalized" for e in result["events"]) == 2
