@@ -39,7 +39,7 @@ action must pass every rule. Thresholds live in `config/safety.yaml`. They are
 | `no_good_evidence` / `poor_evidence` | no good cited record, or more than 50% suspect/missing |
 | `missing_hypotheses` / `diagnosis_not_leading` | no comparison, or the diagnosis is not the top-ranked cause |
 | `weak_leading_hypothesis` / `ambiguous_hypotheses` | lead below 0.4, or within 0.1 of the runner-up |
-| `conflicting_evidence` | good-quality evidence contradicts the proposed diagnosis |
+| `conflicting_evidence` | good contradicting evidence exceeds half the good supporting evidence for the diagnosis |
 | `missing_risk` / `unknown_risk` | no forecast, or band `unknown` |
 | `high_risk_monitoring` / `critical_bound_monitoring` | monitoring with a `high`/`unknown` band, or upper bound ≥ 0.8 |
 | `missing_costs` / `infeasible_action` | no cost comparison, or the action is not feasible in it |

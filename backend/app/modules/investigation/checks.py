@@ -13,6 +13,27 @@ INITIAL_TOOLS: tuple[ToolName, ...] = (
     "torque_analysis",
 )
 
+# What tool metrics measure physically. Descriptions only: no metric is mapped to a cause.
+METRIC_GUIDE: dict[str, str] = {
+    "torque_residual_*": "Measured minus payload-aware expected torque; unmodeled load or "
+    "friction. Early/late values compare the first and last thirds of the window.",
+    "residual_speed_correlation": "How strongly the residual grows with joint speed. Viscous "
+    "(fluid) friction scales with speed; dry or contact friction stays roughly constant "
+    "while moving.",
+    "comparable_workload / unexplained_excess_torque": "Whether payload and speed stayed "
+    "comparable, and whether excess torque remains once workload is comparable.",
+    "peak_frequency_hz / late_peak_frequency_hz": "Dominant vibration frequency overall and "
+    "in the latest bursts. Motor rotation and its harmonic sit below about 20 Hz here; a "
+    "new component at higher frequency points to a mechanical contact defect.",
+    "high_band_energy_fraction": "Share of vibration energy above 25 Hz.",
+    "temperature_rise_c / temperature_slope_c_per_s": "Heating across the window; resistive "
+    "heating follows motor current, friction heating follows friction.",
+    "operating_demand_changed / payload_change_fraction": "Whether the task itself got "
+    "heavier or faster, which raises torque, current and heat without a fault.",
+    "plausible / implausible_channels / quality_notes": "Whether a channel's readings are "
+    "physically credible; implausible readings describe the sensor, not the joint.",
+}
+
 TOOL_PURPOSES: dict[ToolName, str] = {
     "thermal_analysis": "Check temperature level and trend.",
     "vibration_analysis": "Check vibration magnitude and spectral features.",
@@ -92,3 +113,26 @@ def validate_requests(
                 "duplicate_test", "Identical test for this window was already requested.", 422
             )
         seen.add(key)
+
+
+def evidence_refs(evidence: list[Evidence]) -> dict[str, str]:
+    """Short citation handles (E1, E2, ...) so models need not copy long UUIDs."""
+    return {f"E{index}": item.id for index, item in enumerate(evidence, start=1)}
+
+
+def cite_view(evidence: list[Evidence]) -> list[dict]:
+    refs = {item_id: ref for ref, item_id in evidence_refs(evidence).items()}
+    return [{"ref": refs[item.id], **item.model_dump(mode="json")} for item in evidence]
+
+
+def resolve_citation(citation: str, evidence: list[Evidence]) -> str | None:
+    """Map a ref, full ID, or unique ID prefix (6+ chars) to a collected evidence ID."""
+    refs = evidence_refs(evidence)
+    text = citation.strip()
+    if text.upper() in refs:
+        return refs[text.upper()]
+    ids = [item.id for item in evidence]
+    if text in ids:
+        return text
+    matches = [item_id for item_id in ids if len(text) >= 6 and item_id.startswith(text)]
+    return matches[0] if len(matches) == 1 else None

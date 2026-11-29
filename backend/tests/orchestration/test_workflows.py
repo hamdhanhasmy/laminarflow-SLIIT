@@ -242,7 +242,7 @@ async def test_multi_followup_revises_hypotheses_and_reaches_all_roles(
     ]
 
 
-@pytest.mark.parametrize("fault", ["citation", "malformed", "followup_limit", "duplicate"])
+@pytest.mark.parametrize("fault", ["citation", "malformed", "followup_limit"])
 async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
     settings, state, tools, companion_roles, fault
 ):
@@ -252,10 +252,7 @@ async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
     def reply(data):
         if fault == "malformed":
             return {"investigation_complete": True}
-        output = diagnosis(data, bad_id=fault == "citation")
-        if fault == "duplicate":
-            output["requested_tests"] = [request_data("thermal_analysis")]
-        return output
+        return diagnosis(data, bad_id=fault == "citation")
 
     model = ScriptedModel(settings, [("planner", initial_plan), ("investigator", reply)])
     runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
@@ -268,11 +265,77 @@ async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
         "citation": "invalid_evidence_reference",
         "malformed": "invalid_workflow_output",
         "followup_limit": "insufficient_evidence",
-        "duplicate": "duplicate_test",
     }
     assert expected[fault] in {item.event_type for item in result["events"]}
     if fault == "followup_limit":
         assert len(result["hypotheses"]) == len(Diagnosis)
+
+
+@pytest.mark.parametrize("slip", ["repeated_check", "no_check_named", "premature_complete"])
+async def test_investigator_slips_are_normalized_and_the_planner_chooses(
+    settings, state, tools, companion_roles, slip
+):
+    """Live models make recoverable slips; each is logged and handed to the planner."""
+
+    def first(data):
+        output = diagnosis(data)
+        if slip == "repeated_check":
+            output["requested_tests"] = [request_data("thermal_analysis")]
+        elif slip == "no_check_named":
+            output["requested_tests"] = []
+        else:
+            # Claims completion although two causes are tied, so readiness is not met.
+            output["investigation_complete"] = True
+            output["requested_tests"] = []
+            for item in output["hypotheses"]:
+                if item["cause"] == "lubrication_deterioration":
+                    item["confidence"] = 0.7
+        return output
+
+    def choose(data):
+        offered = {item["tool_name"] for item in data["requested_checks"]}
+        assert offered == {"operating_context_check", "sensor_quality_check"}
+        return {"tests": [request_data("sensor_quality_check", "Check the temperature sensor.")]}
+
+    model = ScriptedModel(
+        settings,
+        [
+            ("planner", initial_plan),
+            ("investigator", first),
+            ("planner", choose),
+            ("investigator", lambda data: diagnosis(data, resolved=True)),
+        ],
+    )
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    assert not result["errors"]
+    assert "sensor_quality_check" in tools
+    assert any(e.event_type == "assessment_normalized" for e in result["events"])
+    assert result["recommendation"].diagnosis == Diagnosis.SENSOR
+
+
+async def test_evidence_cited_on_both_sides_stops_counting_as_support(
+    settings, state, tools, companion_roles
+):
+    def both_sides(data):
+        output = diagnosis(data, resolved=False)
+        lead = next(h for h in output["hypotheses"] if h["cause"] == "bearing_wear")
+        lead["contradicting_evidence_ids"] = list(lead["supporting_evidence_ids"])
+        return output
+
+    model = ScriptedModel(
+        settings,
+        [("planner", initial_plan), ("investigator", both_sides)],
+    )
+    state["budgets"] = Budgets(max_followup_rounds=0)
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    lead = next(h for h in result["hypotheses"] if h.cause == Diagnosis.BEARING_WEAR)
+    assert lead.supporting_evidence_ids == []
+    assert lead.contradicting_evidence_ids
+    assert result["recommendation"].action == "urgent_human_review"
 
 
 def single_initial(data):

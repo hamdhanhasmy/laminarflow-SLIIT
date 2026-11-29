@@ -33,7 +33,7 @@ class SafetyConfig(DTO):
     require_feasible_action: bool
     require_good_cited_evidence: bool
     max_poor_cited_fraction: float = Field(ge=0, le=1)
-    max_good_contradictions: int = Field(ge=0)
+    max_contradiction_ratio: float = Field(ge=0, le=1)
     require_hypotheses: bool
     min_lead_confidence: float = Field(ge=0, le=1)
     min_confidence_margin: float = Field(ge=0, le=1)
@@ -140,13 +140,18 @@ def actionable_checks(state, proposal: Recommendation, cited, config: SafetyConf
         matching = next((item for item in ranked if item.cause == proposal.diagnosis), None)
         if matching is not None:
             known = {item.id: item for item in state["evidence"]}
-            contradictions = sum(
-                known[eid].quality == "good"
-                for eid in matching.contradicting_evidence_ids
-                if eid in known
-            )
-            if contradictions > config.max_good_contradictions:
-                block("conflicting_evidence", "Good evidence contradicts the proposed diagnosis.")
+
+            def good(ids: list[str]) -> int:
+                return sum(known[eid].quality == "good" for eid in set(ids) if eid in known)
+
+            contradictions = good(matching.contradicting_evidence_ids)
+            support = good(matching.supporting_evidence_ids)
+            # Counterpoints are normal; block when support does not clearly outweigh them.
+            if contradictions > config.max_contradiction_ratio * support:
+                block(
+                    "conflicting_evidence",
+                    "Good evidence contradicting the diagnosis is not outweighed by support.",
+                )
 
     # Forecast risk.
     risk = state["risk"]
