@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from app.core.config import Settings
 from app.core.contracts import AgentEvent, SensorWindow, TestRequest, ToolResult, Usage
 from app.core.errors import AppError, BudgetExceeded
-from app.core.llm import ModelAdapter
+from app.core.llm import InvalidModelOutput, ModelAdapter
 from app.core.state import AgentState
 
 T = TypeVar("T", bound=BaseModel)
@@ -71,8 +71,17 @@ class AgentRuntime:
                 ),
                 timeout=self.settings.llm_timeout_seconds,
             )
+        except InvalidModelOutput as error:
+            # The rejected reply was billed: count its tokens before failing.
+            self._record(error.usage)
+            raise
         finally:
             self.usage.latency_ms += (perf_counter() - started) * 1000
+        self._record(usage)
+        self.emit(role, "model_response", "Validated structured model response.")
+        return result
+
+    def _record(self, usage: Usage) -> None:
         for key in ("input_tokens", "output_tokens", "estimated_cost"):
             value = getattr(usage, key)
             current = getattr(self.usage, key)
@@ -83,8 +92,6 @@ class AgentRuntime:
                 setattr(self.usage, key, value)
             elif current is not None:
                 setattr(self.usage, key, current + value)
-        self.emit(role, "model_response", "Validated structured model response.")
-        return result
 
     async def run_tool(
         self, request: TestRequest, state: AgentState, role: str = "planner"

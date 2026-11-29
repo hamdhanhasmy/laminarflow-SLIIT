@@ -64,16 +64,41 @@ async def run(state: AgentState, runtime: AgentRuntime) -> NodeUpdate:
         },
         PlannerOutput,
     )
-    validate_requests(state, result.tests, "planner", remaining)
-    if not {test.tool_name for test in result.tests} <= available or (
-        target_count is not None and len(result.tests) != target_count
-    ):
+    # Keep the model's valid choices; drop items it may not run on this pass.
+    kept: dict[str, TestRequest] = {}
+    for test in result.tests:
+        if (
+            test.tool_name in available
+            and test.tool_name not in kept
+            and (test.robot_id, test.joint_id) == (selection.robot_id, selection.joint_id)
+            and test.reason.strip()
+        ):
+            kept[test.tool_name] = test.model_copy(update={"parameters": {}})
+    adjustments = []
+    if len(kept) != len(result.tests) or any(test.parameters for test in result.tests):
+        adjustments.append("Dropped tests outside this pass or joint; cleared parameters.")
+    if initial:
+        # The initial pass always covers the core signal checks within the budget.
+        for name in INITIAL_TOOLS:
+            if len(kept) < target_count and name not in kept:
+                kept[name] = TestRequest(
+                    tool_name=name,
+                    robot_id=selection.robot_id,
+                    joint_id=selection.joint_id,
+                    reason=TOOL_PURPOSES[name],
+                )
+                adjustments.append(f"Added core check {name}.")
+    tests = list(kept.values())[:remaining]
+    if not tests:
         raise AppError(
             "invalid_test_plan", "Plan does not match the current investigation pass.", 422
         )
+    validate_requests(state, tests, "planner", remaining)
     runtime.emit(
         "planner",
         "test_plan",
-        " ".join(f"{test.tool_name}: {test.reason}" for test in result.tests),
+        " ".join(f"{test.tool_name}: {test.reason}" for test in tests),
     )
-    return {"requested_tests": result.tests}
+    if adjustments:
+        runtime.emit("planner", "plan_normalized", " ".join(adjustments))
+    return {"requested_tests": tests}

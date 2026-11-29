@@ -242,7 +242,7 @@ async def test_multi_followup_revises_hypotheses_and_reaches_all_roles(
     ]
 
 
-@pytest.mark.parametrize("fault", ["citation", "malformed", "followup_limit", "duplicate"])
+@pytest.mark.parametrize("fault", ["citation", "malformed", "followup_limit"])
 async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
     settings, state, tools, companion_roles, fault
 ):
@@ -252,10 +252,7 @@ async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
     def reply(data):
         if fault == "malformed":
             return {"investigation_complete": True}
-        output = diagnosis(data, bad_id=fault == "citation")
-        if fault == "duplicate":
-            output["requested_tests"] = [request_data("thermal_analysis")]
-        return output
+        return diagnosis(data, bad_id=fault == "citation")
 
     model = ScriptedModel(settings, [("planner", initial_plan), ("investigator", reply)])
     runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
@@ -268,11 +265,77 @@ async def test_multi_stops_with_evidence_on_invalid_or_unresolved_assessment(
         "citation": "invalid_evidence_reference",
         "malformed": "invalid_workflow_output",
         "followup_limit": "insufficient_evidence",
-        "duplicate": "duplicate_test",
     }
     assert expected[fault] in {item.event_type for item in result["events"]}
     if fault == "followup_limit":
         assert len(result["hypotheses"]) == len(Diagnosis)
+
+
+@pytest.mark.parametrize("slip", ["repeated_check", "no_check_named", "premature_complete"])
+async def test_investigator_slips_are_normalized_and_the_planner_chooses(
+    settings, state, tools, companion_roles, slip
+):
+    """Live models make recoverable slips; each is logged and handed to the planner."""
+
+    def first(data):
+        output = diagnosis(data)
+        if slip == "repeated_check":
+            output["requested_tests"] = [request_data("thermal_analysis")]
+        elif slip == "no_check_named":
+            output["requested_tests"] = []
+        else:
+            # Claims completion although two causes are tied, so readiness is not met.
+            output["investigation_complete"] = True
+            output["requested_tests"] = []
+            for item in output["hypotheses"]:
+                if item["cause"] == "lubrication_deterioration":
+                    item["confidence"] = 0.7
+        return output
+
+    def choose(data):
+        offered = {item["tool_name"] for item in data["requested_checks"]}
+        assert offered == {"operating_context_check", "sensor_quality_check"}
+        return {"tests": [request_data("sensor_quality_check", "Check the temperature sensor.")]}
+
+    model = ScriptedModel(
+        settings,
+        [
+            ("planner", initial_plan),
+            ("investigator", first),
+            ("planner", choose),
+            ("investigator", lambda data: diagnosis(data, resolved=True)),
+        ],
+    )
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    assert not result["errors"]
+    assert "sensor_quality_check" in tools
+    assert any(e.event_type == "assessment_normalized" for e in result["events"])
+    assert result["recommendation"].diagnosis == Diagnosis.SENSOR
+
+
+async def test_evidence_cited_on_both_sides_stops_counting_as_support(
+    settings, state, tools, companion_roles
+):
+    def both_sides(data):
+        output = diagnosis(data, resolved=False)
+        lead = next(h for h in output["hypotheses"] if h["cause"] == "bearing_wear")
+        lead["contradicting_evidence_ids"] = list(lead["supporting_evidence_ids"])
+        return output
+
+    model = ScriptedModel(
+        settings,
+        [("planner", initial_plan), ("investigator", both_sides)],
+    )
+    state["budgets"] = Budgets(max_followup_rounds=0)
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    lead = next(h for h in result["hypotheses"] if h.cause == Diagnosis.BEARING_WEAR)
+    assert lead.supporting_evidence_ids == []
+    assert lead.contradicting_evidence_ids
+    assert result["recommendation"].action == "urgent_human_review"
 
 
 def single_initial(data):
@@ -377,16 +440,17 @@ async def test_single_limits_preserve_accepted_evidence(settings, state, tools, 
         max_tool_calls=3 if stop == "tool_budget" else 12,
     )
     next_tool = "thermal_analysis" if stop == "duplicate" else "sensor_quality_check"
-    model = ScriptedModel(
-        settings,
-        [("single", single_initial), ("single", lambda _: {"tests": [request_data(next_tool)]})],
-    )
+    repeat = ("single", lambda _: {"tests": [request_data(next_tool)]})
+    # A repeated check gets one grace turn; a second repeat ends the case.
+    script = [("single", single_initial), repeat] + ([repeat] if stop == "duplicate" else [])
+    model = ScriptedModel(settings, script)
     runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
     result = await run_case(state, runtime)
 
     assert tools == list(INITIAL_TOOLS)
     assert len(result["evidence"]) == 3
-    assert result["usage"].model_requests == (1 if stop == "model_budget" else 2)
+    requests = {"model_budget": 1, "tool_budget": 2, "duplicate": 3}
+    assert result["usage"].model_requests == requests[stop]
     assert result["recommendation"].action == "urgent_human_review"
     expected = "duplicate_test" if stop == "duplicate" else "budget_exhausted"
     assert expected in {event.event_type for event in result["events"]}
@@ -449,3 +513,52 @@ async def test_model_retry_uses_case_budget(settings, state, tools, companion_ro
     assert "private provider diagnostics" not in str(result["errors"])
     assert sum(event.event_type == "request_retry" for event in result["events"]) == cap - 1
     assert any(event.event_type == "budget_exhausted" for event in result["events"])
+
+
+async def test_single_baseline_normalizes_live_model_slips(settings, state, tools):
+    state["system"] = "single"
+
+    def messy_first(data):
+        tests = [request_data(tool) for tool in INITIAL_TOOLS]
+        tests[0]["parameters"] = {"window": "last_30s"}
+        return {
+            "selection": SELECTION,
+            "tests": tests,
+            "proposal": {"diagnosis": "healthy", "action": "continue_monitoring", "rationale": "x"},
+        }
+
+    def repeat_and_extend(data):
+        return {"tests": [request_data("thermal_analysis"), request_data("sensor_quality_check")]}
+
+    def propose(data):
+        ref = next(
+            item["ref"] for item in data["evidence"] if item["tool_name"] == "torque_analysis"
+        )
+        return {
+            "hypotheses": [
+                {
+                    "cause": cause,
+                    "confidence": 0.8 if cause == "healthy" else 0.05,
+                    "supporting_evidence_ids": [ref] if cause == "healthy" else [],
+                    "explanation": "Fixture comparison.",
+                }
+                for cause in Diagnosis
+            ],
+            "proposal": {
+                "diagnosis": "healthy",
+                "action": "urgent_human_review",
+                "rationale": "Fixture proposal citing a short ref.",
+                "evidence_ids": [ref],
+            },
+        }
+
+    model = ScriptedModel(
+        settings, [("single", messy_first), ("single", repeat_and_extend), ("single", propose)]
+    )
+    runtime = AgentRuntime(settings, state["case_id"], lambda *_: None, model=model)
+    result = await run_case(state, runtime)
+
+    assert not result["errors"]
+    assert tools == [*INITIAL_TOOLS, "sensor_quality_check"]
+    assert result["proposal"].evidence_ids[0] in {item.id for item in result["evidence"]}
+    assert sum(e.event_type == "step_normalized" for e in result["events"]) == 2

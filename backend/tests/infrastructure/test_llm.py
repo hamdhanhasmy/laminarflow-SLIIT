@@ -125,3 +125,43 @@ def test_extra_body_is_read_as_json_from_the_environment(monkeypatch):
         monkeypatch.setenv("LLM_EXTRA_BODY", invalid)
         with pytest.raises(ValueError, match="JSON object"):
             Settings(_env_file=None)
+
+
+class Step(BaseModel):
+    action: str
+    tests: list[str] = Field(default_factory=list)
+    note: str | None = None
+
+
+async def test_null_optional_fields_are_treated_as_absent(fake_client):
+    fake_client["reply"] = reply(
+        [{"name": "Step", "args": {"action": "a", "tests": None, "note": None}, "id": "1"}]
+    )
+    parsed, _ = await ModelAdapter(live_settings()).structured("single", "x", "{}", Step)
+    assert parsed == Step(action="a", tests=[], note=None)
+
+
+async def test_null_required_field_is_still_rejected(fake_client):
+    fake_client["reply"] = reply([{"name": "Step", "args": {"action": None}, "id": "1"}])
+    with pytest.raises(AppError):
+        await ModelAdapter(live_settings()).structured("single", "x", "{}", Step)
+
+
+async def test_rejected_replies_still_count_toward_case_usage(fake_client):
+    """A billed but unusable reply must appear in the case cost, not vanish."""
+    from app.core.runtime import AgentRuntime
+
+    settings = live_settings()
+    runtime = AgentRuntime(settings, "case-1", lambda *_: None, model=ModelAdapter(settings))
+    tokens = {"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}
+    fake_client["reply"] = reply([], tokens)
+    with pytest.raises(AppError) as error:
+        await runtime.structured("decision", "Decide.", {}, Choice)
+    assert error.value.code == "invalid_model_output"
+    fake_client["reply"] = reply(
+        [{"name": "Choice", "args": {"action": "inspect_now"}, "id": "1"}], tokens
+    )
+    await runtime.structured("decision", "Decide.", {}, Choice)
+    usage = runtime.usage
+    assert (usage.model_requests, usage.input_tokens, usage.output_tokens) == (2, 2000, 400)
+    assert usage.estimated_cost == pytest.approx(2 * (1000 * 0.3 + 200 * 1.2) / 1_000_000)

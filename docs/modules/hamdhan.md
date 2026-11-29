@@ -94,3 +94,40 @@ All 53 tests, lint, and formatting checks passed. Tests exercised the actual
 planner, investigator, graph, and baseline with injected dependencies. A dummy
 live configuration verified mode and model labeling without contacting a
 provider. No live model or comparative performance measurement was run.
+
+## Live model notes (DeepSeek `deepseek-flash`)
+
+First live runs failed on rules that real model output routinely trips, not on the
+model's reasoning. The workflow now normalizes these slips and records each one as an
+`assessment_normalized`, `plan_normalized`, or `step_normalized` event:
+
+- **Planner**: invalid items are dropped (wrong joint, disallowed tool, repeat, blank
+  reason) and stray parameters are cleared. The initial pass is topped up to the core
+  thermal, vibration, and torque checks. A follow-up plan with nothing valid still fails.
+- **Investigator**:
+  - "Complete" without meeting readiness continues the investigation.
+  - A missing, repeated, or unavailable follow-up hands every unused check to the planner.
+  - Evidence cited as both supporting and contradicting no longer counts as support.
+- **Citations**: evidence is shown with short refs (`E1`, `E2`, ...). Refs, full IDs, and
+  unique 6+ character prefixes resolve; anything else is rejected as before.
+- **Baseline**:
+  - Tests plus a proposal runs the tests first.
+  - A selection-only or hypothesis-only step continues.
+  - A step requesting only checks already run gets one grace turn with a
+    `previous_step_note`; a second such step ends the case.
+- **Adapter**: `null` for an optional top-level field counts as not provided. Required
+  fields are still enforced.
+- **Domain knowledge** (equal for both systems): a `METRIC_GUIDE` glossary describing
+  what each tool metric measures, without mapping metrics to causes. The decision
+  guidance states that the lowest expected cost alone does not justify monitoring a
+  supported deterioration.
+
+Live spot check, seed 5, one run per scenario (anecdotal, not a benchmark):
+
+- **Six-role**: healthy → monitor; bearing wear → schedule maintenance; lubrication →
+  inspect; workload change → monitor (no false repair); sensor fault → inspect; mixed →
+  human review after exhausting checks.
+- **Single-agent baseline**: usually right on the diagnosis, but ended in human review or
+  a policy block, plus one invalid response.
+
+A case costs about USD 0.01 at the disclosed peak rates.

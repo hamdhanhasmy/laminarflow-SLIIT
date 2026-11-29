@@ -185,6 +185,21 @@ def test_conflicting_good_evidence_requires_review(ready):
     assert "conflicting_evidence" in result.applied_rule_ids
 
 
+def test_counterpoint_outweighed_by_support_is_allowed(ready):
+    context = ready["evidence"][0].model_copy(
+        update={"id": "ev-context", "tool_name": "operating_context_check"}
+    )
+    ready["evidence"].append(context)
+    lead = ready["hypotheses"][1]
+    ready["hypotheses"][1] = lead.model_copy(
+        update={
+            "supporting_evidence_ids": ["ev-good", "ev-torque"],
+            "contradicting_evidence_ids": ["ev-context"],
+        }
+    )
+    assert evaluate(ready).allowed
+
+
 def test_close_or_weak_hypotheses_require_review(ready):
     ready["hypotheses"] = [
         item.model_copy(
