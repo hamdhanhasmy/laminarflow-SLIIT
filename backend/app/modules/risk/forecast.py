@@ -11,9 +11,14 @@ from app.core.errors import AppError
 from app.core.runtime import ToolContext
 
 HORIZONS_S = (15, 30, 60)
-METHOD = "Linear extrapolation of a normalized sensor stress index across six time bins"
+METHOD = (
+    "Linear extrapolation of normalized per-channel stress across six time bins; "
+    "the index follows the most stressed channel"
+)
 ASSUMPTIONS = [
     "Simulation only. The dimensionless index is clipped to [0, 1].",
+    "The highest channel projection sets the index; channels trending in opposite "
+    "directions count as disagreement and widen the bounds.",
     "Stress anchors and scales are assumptions: 35 and 20 °C for temperature, "
     "0.10 and 0.80 Nm for absolute torque residual, and 0.10 and 0.60 m/s² for vibration RMS.",
     "Bands use index thresholds 0.35 and 0.65. Bounds are sensitivity bounds, "
@@ -157,13 +162,15 @@ def assess(
         )
 
     slopes = [trend.slope for trend in trends.values()]
-    projections = [trend.projection for trend in trends.values()]
     slope_effects = [slope * span for slope in slopes]
-    conflicting = (
-        min(slope_effects) < -0.10
-        and max(slope_effects) > 0.10
-        or max(projections) - min(projections) > 0.35
-    )
+    # Channels disagree only when they trend in opposite directions. A fault usually
+    # shows in one or two channels first, so different magnitudes are not a conflict.
+    conflicting = min(slope_effects) < -0.10 and max(slope_effects) > 0.10
+    leading = max(trends, key=lambda name: trends[name].projection)
+    metrics["leading_channel"] = leading
+    metrics["channel_projections"] = {
+        name: round(trend.projection, 4) for name, trend in trends.items()
+    }
     flagged = bool(
         flags
         or len(trends) < len(tool_channels)
@@ -186,9 +193,10 @@ def assess(
     if conflicting:
         width += 0.20
         notes.append("Sensor trends disagree, increasing uncertainty.")
-    projection = float(np.clip(np.mean(projections), 0, 1))
-    lower = float(np.clip(np.clip(min(projections), 0, 1) - width, 0, 1))
-    upper = float(np.clip(np.clip(max(projections), 0, 1) + width, 0, 1))
+    # The most stressed channel governs; averaging would dilute a single-channel fault.
+    projection = float(np.clip(trends[leading].projection, 0, 1))
+    lower = float(np.clip(projection - width, 0, 1))
+    upper = float(np.clip(projection + width, 0, 1))
     if lower >= 0.65:
         band = "high"
     elif upper < 0.35:

@@ -87,6 +87,26 @@ async def test_projection_matches_linear_normalized_signals():
 
 
 @pytest.mark.asyncio
+async def test_single_channel_deterioration_is_not_treated_as_conflict():
+    flat = window()
+    times = flat.t_s
+    rising = flat.model_copy(
+        update={
+            "temperature_c": [35.0] * len(times),
+            "vibration_ms2": [0.1] * len(times),
+            "measured_torque_nm": [3.1 + 0.012 * time for time in times],
+        }
+    )
+    result = await forecast(rising)
+    assert result.evidence.metrics["leading_channel"] == "torque"
+    assert result.risk.risk_band in {"medium", "high"}
+    assert "Sensor trends disagree, increasing uncertainty." not in result.risk.assumptions
+    projections = result.evidence.metrics["channel_projections"]
+    leading = min(1.0, max(projections.values()))
+    assert result.risk.projected_degradation == pytest.approx(leading, abs=1e-3)
+
+
+@pytest.mark.asyncio
 async def test_conflicting_and_suspect_input_widens_bounds():
     nominal = (await forecast(window())).risk
     conflict = (await forecast(window(decline=True))).risk
