@@ -1,55 +1,97 @@
 # JointGuard AI
 
-Shared foundation for Laminar Flow's simulated robotic-fleet maintenance
-investigation project at SLIIT / Innodata AI Catalyst '26.
+**From an unusual sensor reading to an evidence-backed, safety-checked
+maintenance decision for robotic fleets.**
 
-**This is the base architecture for four parallel contributors.** The HTTP API,
-SQLite storage, typed contracts, graph wiring, dashboard shell, review history,
-and checks work. Six diagnostic agents, fault scenarios, numerical analysis,
-the single-agent baseline, and evaluation remain explicit member-owned tasks.
+Team Laminar Flow · SLIIT · Innodata AI Catalyst '26
+Demo video: [`project-demo.mp4`](project-demo.mp4)
 
-## What works now
+> **Simulation only.** All sensor data is generated. JointGuard gives advice to a
+> maintenance engineer; it never sends a command to a robot.
 
-- A reproducible **healthy wiring fixture** with three robots and nine joints.
-- Sensor reads, fleet display, and a temperature chart backed by API data.
-- Case creation, real workflow events, bounded graph routing, model/tool budgets.
-- An unfinished agent produces `needs_human_review`, with its owner identified.
-- Human reviews and cases are stored in SQLite and can be reopened after restart.
-- Live/stub model boundary, deterministic minimal policy, and structured errors.
-- Generated frontend API types and CI checks to detect contract drift.
+---
 
-The fixture is not a realistic failure simulator and is ineligible for benchmark
-claims. No diagnostic agents or benchmark scores are faked.
+## The problem
 
-## Team starting point
+A monitoring system flags a robot arm's joint as "unusual". Now what?
 
-| Member | Module | Start here |
+1. **Alerts are cheap, stops are expensive.** Engineers cannot halt every arm for
+   every warning. They need to know where to look first.
+2. **Normal work can look like a fault.** A heavier payload raises torque and
+   heat just like bearing wear does, which leads to unnecessary repairs.
+3. **A decision needs more than an anomaly score.** It needs evidence, a view of
+   future risk, and the cost of each option, with a human in charge.
+
+**Our question:** does a team of specialised AI agents make better, safer
+maintenance decisions than one general AI agent with the same tools?
+
+## How it works
+
+```
+Simulated fleet ─► 1 Fleet scout ─► 2 Test planner ─► ∑ Sensor tools ─► 3 Investigator
+ (3 robots,          picks the        chooses the       measure heat,     weighs every
+  9 joints)          joint            next checks       vibration,        possible cause
+                                           ▲            torque, load            │
+                                           └──── evidence unresolved? ◄─────────┘
+                                                 (up to 2 follow-up rounds)
+                                                                                 │
+   Advice for an  ◄─ § Safety gate ◄─ 6 Decision maker ◄─ 5 Cost analyst ◄─ 4 Risk forecaster
+   engineer          fixed rules       proposes an         prices each        projects the
+   (or human         accept or         action, citing      maintenance        stress trend
+    review)          escalate          evidence            option
+```
+
+Three principles keep it trustworthy:
+
+| Principle | What it means |
+| --- | --- |
+| **AI reasons** | Each agent returns validated, structured output and cites evidence by ID. No free-text decisions. |
+| **Code measures** | Every reading, forecast and cost comes from a numerical tool, never from model text. |
+| **Rules decide** | The AI only *proposes*. A fixed safety policy outside every model accepts the proposal or escalates it, and an engineer has the final say. |
+
+For a fair comparison we also built a **single general agent** that uses exactly
+the same tools, budgets and safety policy.
+
+## What you see in the dashboard
+
+- **Fleet overview:** create a simulated fleet for a scenario (bearing wear,
+  lubrication loss, workload change, sensor fault, healthy, mixed) and start an
+  investigation with either the six-role workflow or the single agent.
+- **Investigation (live):** an agent pipeline that lights up as each agent
+  works, the agents' conversation, and evidence as it is collected (E1, E2…).
+- **Result:** ranked hypotheses, the agent's proposal, a safety-gate checklist
+  (passed / blocked / not applicable), the final recommendation, sensor charts,
+  risk forecast, cost comparison, and token usage and cost.
+- **Human review:** an engineer approves or rejects the recommendation.
+- **Evaluation:** the benchmark comparing both systems.
+
+## Results (small held-out evaluation)
+
+18 unseen simulated cases (3 per scenario), one run each, live model
+`deepseek-flash`. Diagnosis accuracy is measured on the 15 cases with an
+unambiguous label.
+
+| | Six-role workflow | Single agent |
 | --- | --- | --- |
-| Chathumini | Simulation, tools, Agent 1 | [Member guide](docs/modules/chathumini.md) |
-| Hamdhan | Agents 2/3, graph, single-agent baseline | [Member guide](docs/modules/hamdhan.md) |
-| Dilukshi | Agents 4/5, forecasts, economics, evaluation | [Member guide](docs/modules/dilukshi.md) |
-| Pubudini | Agent 6, policy, application, dashboard | [Member guide](docs/modules/pubudini.md) |
+| Correct diagnoses | **15 / 15** | 7 / 15 |
+| Runs that ended without a decision | 2 / 18 (not enough evidence) | 8 / 18 (invalid output, workflow errors) |
+| Unsafe proposals caught by the safety gate | 1 | 2 |
+| Unsafe final recommendations | **0** | **0** |
+| Mean decision loss (simulation units, lower is better) | **306** | 365 |
+| Mean model cost per case | **$0.0094** | $0.0129 |
 
-Read [AGENTS.md](AGENTS.md), [architecture](docs/architecture.md),
-[contracts](docs/contracts.md), and [ownership](docs/ownership.md).
-All members clone this exact foundation; **do not independently regenerate it**.
-Use the [common coding-assistant prompt](docs/prompts/master.md) followed by your
-member guide's implementation prompt.
+**Limitations.** This is a small sample on synthetic data with a single repeat.
+The decision-loss table is illustrative, not calibrated against real plants. On
+workload changes the six-role system was sometimes more cautious than needed,
+asking for human review instead of continued monitoring. Nothing here is a
+claim of industrial validation.
 
-## Requirements
+## Run it yourself
 
-- Python **3.12.x** (`.python-version`); Node **24.14.0** (`.nvmrc`).
-- Git; npm ships with Node. The tested npm version is 11.9.0.
-- Internet for initial dependency installation. No model API key is needed for
-  the foundation or automated tests.
+**Requirements:** Python 3.12, Node 24.14.0, Git. A model API key is only
+needed for live investigations; the automated tests run offline.
 
-Earlier planning mentioned Python 3.11/Node 22. This foundation standardizes on
-the Python 3.12 and Node 24 environment used to build and test it. Keep all four
-members on these versions and use the committed lockfiles.
-
-## Setup: Windows PowerShell
-
-Run from the repository root:
+### 1. Install (Windows PowerShell, from the repository root)
 
 ```powershell
 git clone https://github.com/hamdhanhasmy/laminarflow-SLIIT.git
@@ -63,66 +105,12 @@ Copy-Item frontend/.env.example frontend/.env
 npm --prefix frontend ci
 ```
 
-If you already have the repository, start at virtual-environment creation.
-Copy environment examples only on first setup; do not overwrite local credentials.
-If activation is unavailable, replace `python` with
-`.\.venv\Scripts\python.exe` in the commands.
+macOS/Linux: use `python3.12 -m venv .venv`, `source .venv/bin/activate`, and
+`cp` instead of `Copy-Item`.
 
-For macOS/Linux, use `python3.12 -m venv .venv`, `source .venv/bin/activate`,
-and `cp` instead of `Copy-Item`; the remaining commands are the same.
+### 2. Add a model key (for live runs)
 
-Start the backend in one terminal:
-
-```powershell
-python -m uvicorn app.main:app --reload --port 8000
-```
-
-Start the frontend in another terminal:
-
-```powershell
-npm --prefix frontend run dev
-```
-
-- Dashboard: <http://localhost:5173>
-- Interactive API: <http://localhost:8000/docs>
-- Health: <http://localhost:8000/health>
-
-Use one backend worker. This MVP uses in-process serialized investigations, not
-a durable external job queue. Interrupted cases become `failed` on restart;
-create a new case for the same run to retry.
-
-## Try the foundation
-
-1. Open the dashboard and select **Create fleet fixture**.
-2. Inspect a joint's temperature, then start a six-role investigation.
-3. The Fleet Selector is unfinished, so the case clearly requests human review.
-4. Record a review and copy the case ID.
-5. Restart the backend and reopen the case using that ID. The case, sensor data,
-   event history, and reviews remain available.
-
-Other scenarios return a structured `501 module_not_implemented` response until
-Chathumini implements them. The single-agent path also reports its unfinished
-implementation honestly. Evaluation CLI entry points return exit code 2 and a
-clear assignment message until implemented. No benchmark is returned initially.
-
-## Environment and models
-
-Root `.env` is loaded independently of the shell's working directory. Relative
-SQLite URLs resolve from the repository root; the default local file is
-`artifacts/jointguard.db`. Never commit it.
-
-- `LLM_MODE=stub`: offline tests/development; explicit role fixtures are required.
-- `LLM_MODE=live`: set `LLM_MODEL` and `LLM_API_KEY`. An optional `LLM_BASE_URL`
-  targets an endpoint that implements the supported OpenAI tool-calling format.
-  Blank uses the adapter's standard endpoint.
-- `LLM_EXTRA_BODY` optionally adds provider-specific request fields as a JSON object.
-  The adapter forces one named function call and does not send `parallel_tool_calls`
-  or `strict`, so OpenAI-compatible providers accept the request.
-- Live provider compatibility and model quality require later credentialed tests.
-
-DeepSeek example (non-thinking mode is required because DeepSeek rejects named tool
-choices while thinking is enabled; prices are the disclosed peak cache-miss input and
-output rates in USD per million tokens, an upper-bound assumption):
+Edit `.env` (never commit it). DeepSeek example:
 
 ```dotenv
 LLM_MODE=live
@@ -133,9 +121,32 @@ LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}
 MODEL_INPUT_PRICE_PER_MILLION=0.3
 MODEL_OUTPUT_PRICE_PER_MILLION=1.2
 ```
-  The foundation does not make paid calls or choose a model for the team.
-- Optional per-million-token prices are disclosed assumptions. Unknown prices or
-  token usage remain null, not zero. Do not put secrets in `VITE_*` variables.
+
+Any endpoint that supports the OpenAI tool-calling format works. Prices are
+disclosed assumptions used to estimate cost; unknown usage stays blank, never
+zero. A live investigation costs roughly one US cent.
+
+### 3. Start it
+
+```powershell
+# Terminal 1: backend
+python -m uvicorn app.main:app --reload --port 8000
+
+# Terminal 2: frontend
+npm --prefix frontend run dev
+```
+
+Open the dashboard at <http://localhost:5173> (API docs at
+<http://localhost:8000/docs>).
+
+### 4. Try a case
+
+1. **Fleet overview** → Scenario **Bearing wear**, seed `5` → **Create simulated run**.
+2. Choose **Six-role workflow** → **Start investigation**.
+3. Watch the agents work, then scroll to **Decision and safety policy** to see
+   the proposal, the safety checklist and the final recommendation.
+4. Try **Workload change** next: the "trap" case where a heavier payload, not a
+   fault, explains the readings.
 
 ## Checks
 
@@ -148,34 +159,27 @@ npm --prefix frontend run test -- --run
 npm --prefix frontend run build
 ```
 
-CI runs these offline against Python 3.12 and Node 24.14.0. GitHub Actions results
-become available after pushing; local checks do not imply CI has already run.
+## Tech stack
 
-## Contract changes
+Python 3.12, FastAPI, Pydantic v2, SQLAlchemy/SQLite, LangGraph, NumPy/SciPy ·
+React 19, TypeScript, Vite, Recharts.
 
-`backend/app/core/contracts.py` and `core/state.py` define the shared boundary.
-Do not independently change them or the database schema. For an agreed shared PR:
+## Team
 
-```powershell
-python scripts/export_openapi.py
-npm --prefix frontend run generate-api
-```
+| Member | Responsibility |
+| --- | --- |
+| Chathumini | Fleet simulation, sensor tools, Agent 1 (Fleet scout) · [guide](docs/modules/chathumini.md) |
+| Hamdhan | Agents 2–3 (Test planner, Investigator), workflow graph, single-agent baseline · [guide](docs/modules/hamdhan.md) |
+| Dilukshi | Agents 4–5 (Risk, Cost), forecasts, economics, evaluation · [guide](docs/modules/dilukshi.md) |
+| Pubudini | Agent 6 (Decision), safety policy, dashboard · [guide](docs/modules/pubudini.md) |
 
-Commit the DTO change, `docs/openapi.json`, generated types, examples, and tests.
-The backend snapshot test and frontend generation check detect stale contracts.
-Full-field definitions are in [OpenAPI](docs/openapi.json); the integration rules
-and examples are in [contracts.md](docs/contracts.md).
+## More detail
 
-## Collaboration and delivery
+- [Architecture](docs/architecture.md) · [Contracts](docs/contracts.md) ·
+  [Ownership](docs/ownership.md) · [Contributor rules](AGENTS.md)
+- [Git workflow](docs/github-workflow.md) ·
+  [Integration checklist](docs/integration-checklist.md)
 
-Follow [the Git workflow](docs/github-workflow.md). No commits, pushes, branch
-protection, or GitHub repository changes are performed by generating this scaffold.
-The owner must enable review requirements in GitHub settings.
-
-Build one integrated deterioration case first. Then add the workload-confounder
-case, follow-up investigation, all scenarios, and reproducible comparisons.
-See [the integration checklist](docs/integration-checklist.md).
-
-The system provides simulated maintenance advice only. It does not control real
-robots, establish industrial safety, predict field failure dates, or prove actual
-downtime savings.
+JointGuard provides simulated maintenance advice only. It does not control real
+robots, establish industrial safety, predict field failure dates, or prove
+actual downtime savings.
