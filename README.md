@@ -115,7 +115,24 @@ SQLite URLs resolve from the repository root; the default local file is
 - `LLM_MODE=live`: set `LLM_MODEL` and `LLM_API_KEY`. An optional `LLM_BASE_URL`
   targets an endpoint that implements the supported OpenAI tool-calling format.
   Blank uses the adapter's standard endpoint.
+- `LLM_EXTRA_BODY` optionally adds provider-specific request fields as a JSON object.
+  The adapter forces one named function call and does not send `parallel_tool_calls`
+  or `strict`, so OpenAI-compatible providers accept the request.
 - Live provider compatibility and model quality require later credentialed tests.
+
+DeepSeek example (non-thinking mode is required because DeepSeek rejects named tool
+choices while thinking is enabled; prices are the disclosed peak cache-miss input and
+output rates in USD per million tokens, an upper-bound assumption):
+
+```dotenv
+LLM_MODE=live
+LLM_MODEL=deepseek-flash
+LLM_API_KEY=<your key>
+LLM_BASE_URL=https://api.deepseek.com
+LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}
+MODEL_INPUT_PRICE_PER_MILLION=0.3
+MODEL_OUTPUT_PRICE_PER_MILLION=1.2
+```
   The foundation does not make paid calls or choose a model for the team.
 - Optional per-million-token prices are disclosed assumptions. Unknown prices or
   token usage remain null, not zero. Do not put secrets in `VITE_*` variables.
