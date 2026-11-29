@@ -1,9 +1,71 @@
-# Chathumini owns this file. The current generator is only a healthy wiring fixture.
+# Chathumini owns this file. Illustrative simulation assumptions for JointGuard AI.
+# Values are chosen to produce distinguishable synthetic signatures; they are not
+# measurements of any real robot and carry no industrial validity.
 schema_version: '1.0'
+generator: jointguard_sim_v1
 robots: 3
 joints_per_robot: 3
-fixture_only: true
+fixture_only: false
+
+# Main channels: 60 samples at 1 Hz. Vibration: short 128 Hz bursts spread over the
+# same window so trends and spectra are both observable.
 main_samples: 60
 main_sample_period_s: 1.0
-vibration_samples: 256
+vibration_bursts: 8
+vibration_burst_samples: 64
 vibration_sample_rate_hz: 128.0
+
+# Value ranges are sampled uniformly per run from a seeded local generator.
+fleet:
+  payload_kg: [2.0, 6.0]
+  motion_amplitude_rad: [0.6, 1.2]
+  motion_frequency_hz: [0.04, 0.06]
+  inertia_kg_m2: [0.05, 0.15]
+  viscous_nm_s_per_rad: [0.3, 0.6]
+  coulomb_nm: [0.08, 0.16]
+  gravity_nm_per_kg: [0.25, 0.6]
+  torque_per_amp_nm: [1.6, 2.4]
+  base_temperature_c: [33.0, 37.0]
+  heating_c_per_a2: [2.5, 4.0]
+  thermal_lag_s: [12.0, 20.0]
+  rotation_frequency_hz: [6.0, 10.0]
+  rotation_vibration_ms2: [0.08, 0.12]
+  production_priority: [0.3, 0.5, 0.7, 0.9]
+noise:
+  torque_nm: 0.03
+  current_a: 0.02
+  temperature_c: 0.1
+  vibration_ms2: 0.02
+  payload_kg: 0.02
+distractors:
+  # Random benign data gaps; the acquisition layer flags a channel at or above
+  # flag_missing_fraction. Distractor joints run warmer but steady.
+  dropout_joints: [1, 3]
+  dropout_fraction: [0.01, 0.04]
+  flag_missing_fraction: 0.10
+  warm_joint_extra_c: [1.5, 3.0]
+
+scenarios:
+  bearing_wear:
+    friction_nm: [0.35, 0.8]
+    temperature_rise_c: [3.0, 7.0]
+    defect_vibration_ms2: [0.25, 0.5]
+    defect_frequency_hz: [34.0, 42.0]
+  lubrication_deterioration:
+    viscous_increase_fraction: [2.5, 5.0]
+    temperature_rise_c: [9.0, 16.0]
+    broadband_gain: [2.0, 3.5]
+  workload_change:
+    payload_increase_fraction: [0.7, 1.2]
+    speed_increase_fraction: [0.1, 0.3]
+    model_error_fraction: [0.02, 0.05]
+    onset_s: [10.0, 30.0]
+  temperature_sensor_fault:
+    drift_c: [10.0, 25.0]
+    onset_s: [5.0, 25.0]
+    spike_count: [2, 6]
+    spike_c: [40.0, 120.0]
+    dropout_fraction: [0.03, 0.15]
+  mixed_uncertain:
+    # Two mild components at a scale factor so neither cause clearly dominates.
+    component_scale: [0.3, 0.5]

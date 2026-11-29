@@ -12,7 +12,7 @@ def test_foundation_lifecycle_and_review_survive_restart(client, settings, run_i
     case_id = created.json()["id"]
     record = client.get(f"/api/v1/cases/{case_id}").json()
     assert record["status"] == "needs_human_review"
-    assert record["fixture_only"] is True
+    assert record["fixture_only"] is False
     assert record["recommendation"]["action"] == "urgent_human_review"
     assert record["proposal"] is None
     assert record["usage"]["input_tokens"] is None
@@ -58,10 +58,21 @@ def test_missing_resources_and_benchmarks_return_structured_404(client):
         assert set(response.json()) == {"code", "message", "details"}
 
 
-def test_unimplemented_scenarios_return_501(client):
-    response = client.post("/api/v1/runs", json={"scenario": "bearing_wear", "seed": 42})
-    assert response.status_code == 501
-    assert response.json()["code"] == "module_not_implemented"
+def test_every_scenario_creates_a_run_and_unknown_ones_are_rejected(client):
+    for scenario in (
+        "healthy",
+        "bearing_wear",
+        "lubrication_deterioration",
+        "workload_change",
+        "temperature_sensor_fault",
+        "mixed_uncertain",
+    ):
+        response = client.post("/api/v1/runs", json={"scenario": scenario, "seed": 42})
+        assert response.status_code == 201
+        assert response.json()["fixture_only"] is False
+    response = client.post("/api/v1/runs", json={"scenario": "meteor_strike", "seed": 42})
+    assert response.status_code == 422
+    assert "meteor_strike" not in response.text
 
 
 def test_validation_does_not_echo_invalid_inputs(client, run_id):
