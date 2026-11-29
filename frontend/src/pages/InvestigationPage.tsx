@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Case, type Event, type Review, type Schema, type Sensors } from '../api/client'
-import { CostComparison, DecisionPanel, EvidenceList, Hypotheses, RiskPanel, Timeline, UsagePanel } from '../components/CaseSections'
+import { AgentFeed, LiveEvidence } from '../components/AgentFeed'
+import { AgentStage } from '../components/AgentStage'
+import { CostComparison, DecisionPanel, EvidenceList, Hypotheses, RiskPanel, UsagePanel } from '../components/CaseSections'
 import { SensorCharts } from '../components/SensorCharts'
 import { Badge, EmptyState, ErrorState } from '../components/States'
+import { evidenceRefs } from '../lib/agents'
 import { caseStatus, label, num } from '../lib/format'
 
 interface Props {
@@ -64,31 +67,36 @@ function ReviewPanel({ current, reviews, busy, onReview }: Omit<Props, 'events' 
 }
 
 export function InvestigationPage({ current, events, reviews, busy, onReview }: Props) {
+  const refs = useMemo(() => evidenceRefs(events, current), [events, current])
   if (!current) return <EmptyState title="No investigation selected">Create a simulated run and start an investigation, or reopen a saved case using its case ID.</EmptyState>
-  const running = ['queued', 'investigating'].includes(current.status)
   const evidence = current.evidence ?? []
+  // The full case record is saved when the run ends; until then the live views carry the story.
+  const running = ['queued', 'investigating'].includes(current.status)
   return <>
     <section className="panel">
       <div className="section-title"><h2>Investigation record</h2><Badge status={caseStatus[current.status]}>{label(current.status)}</Badge></div>
       <p className="record-id">Case {current.id}</p>
       <p className="muted">{current.system === 'multi' ? 'Six-role workflow' : 'Single-agent baseline'} · {current.llm_mode} mode
         {current.fixture_only ? ' · wiring fixture data' : ' · simulated data'} · started {new Date(current.created_at).toLocaleString()}</p>
-      {current.status === 'needs_human_review' && <p className="callout warning">The final advice is urgent human review or needs an engineer's sign-off. See the policy outcome below.</p>}
+      {current.status === 'needs_human_review' && <p className="callout warning">The final advice is urgent human review or needs an engineer's sign-off. See the safety gate below.</p>}
       {current.status === 'failed' && <ErrorState message={`Investigation failed. ${(current.errors ?? []).join(' ')}`} />}
       {current.status !== 'failed' && !!current.errors?.length && <div className="callout warning"><strong>Workflow issues</strong><ul>{current.errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
     </section>
-    <SelectedJoint current={current} />
-    <div className="detail-grid">
-      <Timeline events={events} running={running} />
-      <Hypotheses hypotheses={current.hypotheses ?? []} evidence={evidence} />
+    <AgentStage current={current} events={events} />
+    <div className="detail-grid feed-grid">
+      <AgentFeed current={current} events={events} refs={refs} />
+      {running ? <LiveEvidence events={events} refs={refs} /> : <Hypotheses hypotheses={current.hypotheses ?? []} evidence={evidence} />}
     </div>
-    <EvidenceList evidence={evidence} />
-    <div className="detail-grid">
-      <RiskPanel risk={current.risk} />
-      <CostComparison costs={current.action_costs ?? []} proposed={current.proposal?.action} />
-    </div>
-    <DecisionPanel current={current} />
-    <UsagePanel usage={current.usage} />
+    {!running && <>
+      <DecisionPanel current={current} refs={refs} />
+      <SelectedJoint current={current} />
+      <EvidenceList evidence={evidence} refs={refs} />
+      <div className="detail-grid">
+        <RiskPanel risk={current.risk} />
+        <CostComparison costs={current.action_costs ?? []} proposed={current.proposal?.action} />
+      </div>
+      <UsagePanel usage={current.usage} />
+    </>}
     <ReviewPanel current={current} reviews={reviews} busy={busy} onReview={onReview} />
   </>
 }
