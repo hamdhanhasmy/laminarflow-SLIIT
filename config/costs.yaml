@@ -1,6 +1,15 @@
-# Dilukshi owns this file. Implement numerical costs before populating the table.
+﻿# Illustrative simulation assumptions for one selected joint.
 schema_version: '1.0'
 currency: simulation_units
-implemented: false
-action_costs: {}
-risk_band_probability_assumptions: {}
+downtime_cost_per_h: 120
+failure_loss: 2400
+risk_band_probability_assumptions:
+  low: 0.02
+  medium: 0.12
+  high: 0.45
+  unknown: 1.00
+action_costs:
+  continue_monitoring: {direct_cost: 20, downtime_h: 0, residual_loss_fraction: 1}
+  inspect_now: {direct_cost: 110, downtime_h: 0.75, residual_loss_fraction: 0.65}
+  schedule_maintenance: {direct_cost: 290, downtime_h: 2, residual_loss_fraction: 0.20}
+  urgent_human_review: {direct_cost: 65, downtime_h: 0.25, residual_loss_fraction: 0.75}
