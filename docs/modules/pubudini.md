@@ -1,54 +1,114 @@
-# Pubudini: decision, policy, application, dashboard
+# Pubudini: decision, policy, application, and dashboard
 
-Branch: `feat/pubudini-decision-app`. The API/repository/UI shell already work;
-extend them through existing interfaces rather than rebuilding the app.
+Developed on `feat/pubudini-decision-app` (implemented by Hamdhan while Pubudini was
+unavailable). Owns Agent 6, the external safety policy, `ApplicationService`, the
+dashboard, and `config/safety.yaml`. Shared contracts, routes, the database schema, the
+API client, and generated types are unchanged.
 
-## Copy-paste implementation prompt
+## Agent 6: decision proposal
 
-```text
-Implement Pubudini's JointGuard decision/application module.
-Read AGENTS.md, README.md, architecture/contracts/ownership docs first.
+`app.modules.decision.agent.run` sends the selected joint's evidence, ranked hypotheses,
+risk, and action costs to `runtime.structured("decision", ...)` and returns only
+`{"proposal": Recommendation}`.
 
-Allowed edits:
-backend/app/modules/decision/**
-backend/app/services/application.py
-backend/tests/decision/**, backend/tests/api/**
-config/safety.yaml
-frontend/src/** EXCEPT api/client.ts and generated api/schema.d.ts
-docs/modules/pubudini.md
+- The model chooses the diagnosis, action, rationale, cited evidence, notes, and alternatives.
+- Citations to evidence not collected for the selected joint are rejected
+  (`invalid_evidence_reference`). Duplicate citations and alternatives are removed.
+- Python appends uncertainty notes computed from state: a close runner-up hypothesis,
+  contradicting evidence, suspect or missing evidence, unknown or missing risk, no
+  feasible cost option. These never depend on model prose.
+- Stub mode needs an explicit `decision` fixture. Without one it raises `ModuleNotImplemented`.
 
-Implement:
-1. Agent 6 synthesizes hypotheses, risk, action costs, competing options, and
-   uncertainty into proposal with real evidence IDs. Use the shared runtime/model
-   adapter; do not invent numerical results.
-2. Extend deterministic evaluate(state)->SafetyDecision with configured simulated
-   limits, quality/uncertainty checks, and missing-evidence rules. Preserve the
-   original proposal and separately expose the final safe recommendation.
-   Apply identical policy to multi and single systems. No physical commands.
-3. Extend ApplicationService to connect implemented modules through frozen
-   interfaces. Preserve short transactions, persisted events, serialized background
-   investigations, meaningful failures, and human-review history. Enable scenario
-   flags only after Chathumini's generators actually support them.
-4. Extend the existing UI: fleet/joint status and prioritization, sensor/context
-   trends, hypotheses with supporting/contradictory evidence, follow-up timeline,
-   risk horizon/bounds, cost alternatives, policy reasons, review controls, and real
-   benchmark results. Use generated types/API client; no diagnosis formulas in React.
-5. Keep honest empty/error/loading states and persistent simulation/stub/live
-   labeling. Distinguish actual scenario runs from foundation fixtures as implemented.
+## External safety policy
 
-Do not change shared routes/contracts/database/dependencies or another module.
-Request a separate coordinated contract PR when necessary. Do not hand-edit
-generated frontend types or create fake activities/scores for normal execution.
+`app.modules.decision.policy.evaluate(state)` is deterministic Python run by the shared
+runner for both `multi` and `single`. It never trusts the proposal. The original proposal,
+`safety` verdict, and final `recommendation` are stored separately. When blocked, the
+final recommendation is urgent human review with the policy reasons as uncertainty notes.
 
-Test unsafe model proposals blocked by Python policy, poor/missing evidence,
-ordered events, persisted cases/reviews after restart, lifecycle errors, frontend
-API errors/empty data, and review submission. Run frontend lint/tests/build plus
-API/decision tests and shared contracts. Update this guide with handoff notes.
+Urgent human review is always allowed (it only fails on invented citations). Any other
+action must pass every rule. Thresholds live in `config/safety.yaml`. They are
+**simulation assumptions, not industrial limits**.
+
+| Rule ID | Blocks a non-review action when |
+| --- | --- |
+| `unknown_evidence_reference` | cites evidence that was never collected (applies to every action) |
+| `workflow_errors` | the case recorded errors |
+| `uncertain_diagnosis` | diagnosis is `uncertain` |
+| `missing_evidence` / `wrong_joint_evidence` | no citations, or citations from another joint |
+| `no_good_evidence` / `poor_evidence` | no good cited record, or more than 50% suspect/missing |
+| `missing_hypotheses` / `diagnosis_not_leading` | no comparison, or the diagnosis is not the top-ranked cause |
+| `weak_leading_hypothesis` / `ambiguous_hypotheses` | lead below 0.4, or within 0.1 of the runner-up |
+| `conflicting_evidence` | good-quality evidence contradicts the proposed diagnosis |
+| `missing_risk` / `unknown_risk` | no forecast, or band `unknown` |
+| `high_risk_monitoring` / `critical_bound_monitoring` | monitoring with a `high`/`unknown` band, or upper bound ≥ 0.8 |
+| `missing_costs` / `infeasible_action` | no cost comparison, or the action is not feasible in it |
+
+The config loader refuses unsafe settings: `physical_actions_enabled` must be false,
+`simulation_only` true, and `unknown` must block monitoring. Confidence values are the
+investigator's uncalibrated ranking scores, not probabilities.
+
+## Application service
+
+- Scenario flags are probed from the simulator once per process. A scenario becomes
+  `implemented` automatically when Chathumini's generator supports it.
+- `POST /cases` returns 202 immediately; `investigate` runs as a FastAPI background task.
+  One asyncio lock serializes investigations; each repository call is a short transaction,
+  so none is held open across model calls.
+- Events persist as they are emitted (`runtime.emit` → `append_event`) and are read
+  incrementally with `?after_seq=`.
+- A case that is not `queued` is never rerun. A failure outside the runner marks the case
+  `failed` with a safe message (no internal details) instead of leaving it `investigating`.
+- On restart, the repository marks `queued`/`investigating` cases `failed` with a retry note.
+  Failed cases cannot be reviewed (409); unknown resources return structured 404s.
+- Final status is `completed` only when the policy allows a non-review action on a
+  non-uncertain diagnosis; otherwise `needs_human_review`.
+
+## Dashboard
+
+- Header always shows **Simulated data**, **Stub mode / Live model**, and **Wiring fixture**
+  when applicable. A banner states that no robot command is ever sent.
+- Fleet: scenario and seed selection (unimplemented scenarios disabled), all nine joints
+  with temperature, vibration, torque residual, payload, priority, and quality flags.
+  The case's selected joint is highlighted with its prioritization rationale.
+- Sensor charts per joint: temperature, vibration, measured and expected torque, payload,
+  and velocity (separate panels, no dual axes), each with a hover tooltip and a table view.
+- Investigation: status and failure/review callouts, the selected joint with charts, an
+  incrementally polled timeline, hypotheses with linked supporting/contradicting evidence,
+  evidence cards with metrics and quality, risk band with horizon and bounds, a cost table
+  with stacked breakdown, proposal → policy → final recommendation, usage (unmeasured
+  tokens shown as "not measured", never zero), and the review form and history.
+- Evaluation: the saved `BenchmarkSummary` compared per system, with an explicit
+  "not a performance claim" badge unless the run is live and held-out. Empty and error
+  states are distinct.
+- React only formats backend values. There are no diagnosis, forecast, or cost formulas.
+  Test fixtures live in `src/test/fixtures.ts` and are never imported by app code.
+- Chart colors were checked with the dataviz palette validator against the panel surface
+  `#111d31`. Status colors always pair with an icon and a text label.
+
+## Checks run
+
+```powershell
+python -m pytest backend/tests -q          # 119 passed
+python -m ruff check backend scripts       # passed
+python -m ruff format --check backend scripts
+npm --prefix frontend run lint             # passed
+npm --prefix frontend run test -- --run    # 12 passed
+npm --prefix frontend run build            # passed (chunk-size warning from Recharts)
 ```
 
-## Completion
+`backend/tests/api/test_application.py` drives a full case over HTTP with real planner,
+investigator, risk, economics, decision, forecast, cost, and policy code. Only model
+replies and Chathumini's unfinished fleet selector and sensor tools are scripted. It
+verifies integration only, not diagnostic performance.
 
-- Real backend evidence/estimates are understandable in the dashboard.
-- Policy blocks unsafe proposals independently of the model.
-- Cases and human-review decisions can be reopened after restart.
-- No UI calculation disagrees with backend diagnosis, forecast, or cost outputs.
+## Remaining integration issues
+
+- **Chathumini's fleet selector, sensor tools, and fault scenarios are not implemented.**
+  Until they land, every real case stops at the Fleet Selector and requests human review.
+- A live end-to-end run needs `LLM_MODE=live`, `LLM_MODEL`, and `LLM_API_KEY`; no live
+  model call has been made.
+- The single-agent workflow fixture was updated to include compared hypotheses and a
+  costed monitoring option so it remains policy-compliant under the stricter rules.
+- The dashboard was verified by automated tests and a production build, not yet reviewed
+  visually in a browser.
